@@ -1,9 +1,15 @@
-"""Run a baseline AlphaEvolve experiment locally.
+"""Run one AlphaEvolve experiment under baseline or best_of_n conditions.
 
 The step loop below mirrors the official `alpha_evolve.step_loop` while
 logging each step to a JSONL file for analysis.
 
-  python -m bandit_ae.run_experiment --condition baseline --seed 0
+Conditions
+  baseline   official AlphaEvolve: GreedyAndIslandsDatabase + official
+             TemplatePromptSampler (task instruction chosen uniformly at random)
+  best_of_n  no evolution: every prompt edits the initial program, with no
+             other programs shown (equal-budget sampling baseline)
+
+  python -m bandit_ae.run_experiment --condition best_of_n --seed 0
 """
 from __future__ import annotations
 
@@ -26,8 +32,15 @@ from .local_evaluator import LocalSubprocessEvaluator
 from .ollama_client import OllamaLLMClient
 from .prompt_samplers import OfficialPromptSampler
 
-CONDITIONS = ["baseline"]
+CONDITIONS = ["baseline", "best_of_n"]
 OFFICIAL_CONFIG = os.path.join(OFFICIAL_SRC, "data", "problem_config", "circle_packing.yaml")
+
+
+class BestOfNDatabase(evolution_database.GreedyDatabase):
+    """Always hands back only the initial program: independent samples, no evolution."""
+
+    def sample_programs(self, k: int = 5):
+        return [self._initial_population[0]]
 
 
 class JsonlLogger(BaseLogger):
@@ -118,9 +131,9 @@ async def async_run(condition, seed, out_dir, model, num_llm_calls, num_coroutin
     initial_scores, output = evaluator.run(spec.initial_program)
     initial = evolution_database.Program(text=spec.initial_program,
                                          scores=initial_scores, output=output)
-    database = evolution_database.GreedyAndIslandsDatabase(
-        initial_population=[initial], main_metric_name=spec.main_metric_name
-    )
+    db_cls = BestOfNDatabase if condition == "best_of_n" else \
+        evolution_database.GreedyAndIslandsDatabase
+    database = db_cls(initial_population=[initial], main_metric_name=spec.main_metric_name)
 
     t0 = time.time()
     futures = []
